@@ -1,3 +1,5 @@
+> Note: this guide describes the first version of FlyFinder (ensemble + tier classifier + hardcoded flight list). The current, simplified version is documented in [README.md](README.md).
+
 # Guide of FlyFinder Project
 
 ## Project knowledge and interview preparation
