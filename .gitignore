@@ -1,8 +1,20 @@
+# dependencies / envs
 node_modules/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# build output & tool state
 dist/
+.netlify/
 catboost_info/
+coverage/
+test-results/
+playwright-report/
+
+# local
+.env
+.env.*
 .DS_Store
-.venv/
-.venv/
-.venv/
-.venv/
+*.patch
