@@ -1,4 +1,5 @@
-import React, { useRef, useEffect, useState, useMemo } from 'react';
+import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react';
+import { planeFrame, usePrefersReducedMotion } from '../lib/motion';
 import Globe from 'react-globe.gl';
 
 function getArcPoint(lat1, lon1, lat2, lon2, t) {
@@ -35,230 +36,7 @@ function getArcPoint(lat1, lon1, lat2, lon2, t) {
   return { lat, lng, alt, angle };
 }
 
-export default function Globe3D({ 
-  source, 
-  destination, 
-  hideMarkers = false,
-  sizeScale = 1.0,
-  shiftRight = false,
-  compact = false
-}) {
-  const globeRef = useRef();
-
-  // Track viewport width so the globe's pixel dimensions never exceed what the
-  // device can actually show (a fixed px size regardless of screen would either
-  // overflow tiny phones or look comically small on large desktops).
-  const [viewportWidth, setViewportWidth] = useState(
-    typeof window !== 'undefined' ? window.innerWidth : 1280
-  );
-
-  useEffect(() => {
-    let frame;
-    const onResize = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => setViewportWidth(window.innerWidth));
-    };
-    window.addEventListener('resize', onResize);
-    return () => {
-      window.removeEventListener('resize', onResize);
-      cancelAnimationFrame(frame);
-    };
-  }, []);
-
-  // Calculated dimension based on scale, capped generously so it stays large
-  // and fills its space without ballooning the halo/page height past the screen.
-  const desiredDimension = Math.round((compact ? 550 : 1250) * sizeScale);
-  const viewportCap = viewportWidth < 640
-    ? viewportWidth * 0.85
-    : viewportWidth < 1024
-      ? viewportWidth * 0.7
-      : Math.min(viewportWidth * 0.42, 620);
-  const globeDimension = Math.round(Math.min(desiredDimension, viewportCap));
-
-  // Animated airplane position along the arc
-  const [planePos, setPlanePos] = useState(() => 
-    getArcPoint(source.lat, source.lng, destination.lat, destination.lng, 0)
-  );
-
-  // Smooth animation loop for the airplane along the flight path arc.
-  // Throttled to ~20fps (updates ~50ms) instead of every animation frame (~60fps) to avoid
-  // recomputing/recreating the HTML overlay markers on every single frame.
-  useEffect(() => {
-    let animId;
-    let startTime = null;
-    let lastUpdate = 0;
-    const duration = 4200; // 4.2 seconds per flight loop
-    const updateIntervalMs = 50;
-
-    const animate = (timestamp) => {
-      if (!startTime) startTime = timestamp;
-      const elapsed = timestamp - startTime;
-
-      if (timestamp - lastUpdate >= updateIntervalMs) {
-        lastUpdate = timestamp;
-        const progress = (elapsed % duration) / duration;
-        const pt = getArcPoint(source.lat, source.lng, destination.lat, destination.lng, progress);
-        setPlanePos(pt);
-      }
-
-      animId = requestAnimationFrame(animate);
-    };
-
-    animId = requestAnimationFrame(animate);
-    return () => cancelAnimationFrame(animId);
-  }, [source, destination]);
-
-  // Calculate midpoint for camera pointOfView targeting South Asia / route
-  const midpoint = useMemo(() => {
-    const lat1 = source.lat;
-    const lon1 = source.lng;
-    const lat2 = destination.lat;
-    const lon2 = destination.lng;
-
-    const dLon = (lon2 - lon1) * (Math.PI / 180);
-    const lat1Rad = lat1 * (Math.PI / 180);
-    const lat2Rad = lat2 * (Math.PI / 180);
-    const lon1Rad = lon1 * (Math.PI / 180);
-
-    const Bx = Math.cos(lat2Rad) * Math.cos(dLon);
-    const By = Math.cos(lat2Rad) * Math.sin(dLon);
-
-    const midLat = Math.atan2(
-      Math.sin(lat1Rad) + Math.sin(lat2Rad),
-      Math.sqrt((Math.cos(lat1Rad) + Bx) * (Math.cos(lat1Rad) + Bx) + By * By)
-    ) * (180 / Math.PI);
-
-    const midLng = (lon1Rad + Math.atan2(By, Math.cos(lat1Rad) + Bx)) * (180 / Math.PI);
-
-    return { lat: midLat, lng: midLng };
-  }, [source, destination]);
-
-  // Camera settings
-  useEffect(() => {
-    if (globeRef.current) {
-      globeRef.current.pointOfView(
-        {
-          lat: midpoint.lat,
-          lng: midpoint.lng,
-          altitude: 4.0
-        },
-        1200
-      );
-
-      // On touchscreens, drag-to-rotate on the globe traps the page-scroll
-      // gesture (a user trying to scroll past it ends up spinning the globe
-      // instead). Disable rotate/pan via touch while keeping it for mouse users.
-      const isCoarsePointer = typeof window !== 'undefined' &&
-        window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-      const controls = globeRef.current.controls && globeRef.current.controls();
-      if (controls) {
-        controls.enableRotate = !isCoarsePointer;
-        controls.enablePan = !isCoarsePointer;
-      }
-    }
-  }, [midpoint]);
-
-  // Arcs data for glowing cyan flight trajectory
-  const arcsData = useMemo(() => {
-    return [
-      {
-        startLat: source.lat,
-        startLng: source.lng,
-        endLat: destination.lat,
-        endLng: destination.lng,
-        color: '#00F2FE'
-      }
-    ];
-  }, [source, destination]);
-
-  // HTML Overlay Markers (Source, Destination + 3D Toy Airplane)
-  // Static markers are memoized separately from the plane so they don't get
-  // recomputed every time the plane's animated position changes.
-  const staticMarkers = useMemo(() => {
-    if (hideMarkers) return [];
-    return [
-      { lat: source.lat, lng: source.lng, text: source.badge, alt: 0.01, isPlane: false },
-      { lat: destination.lat, lng: destination.lng, text: destination.badge, alt: 0.01, isPlane: false }
-    ];
-  }, [source, destination, hideMarkers]);
-
-  const combinedHtmlData = useMemo(() => {
-    const items = [...staticMarkers];
-
-    // Add 3D Toy Airplane marker
-    if (planePos) {
-      items.push({
-        lat: planePos.lat,
-        lng: planePos.lng,
-        alt: planePos.alt,
-        angle: planePos.angle,
-        isPlane: true
-      });
-    }
-
-    return items;
-  }, [staticMarkers, planePos]);
-
-  // Dynamic Shift Class — shifts the globe further right when `shiftRight` is true
-  const shiftClass = shiftRight
-    ? 'translate-x-20 sm:translate-x-28 lg:translate-x-36 xl:translate-x-44' 
-    : compact
-      ? 'translate-x-0'
-      : 'translate-x-16 sm:translate-x-28 lg:translate-x-36 xl:translate-x-44';
-
-  return (
-    <div
-      className={`relative w-full flex items-center ${compact ? 'justify-start' : 'justify-end'} pointer-events-auto overflow-visible my-auto`}
-      style={{ minHeight: `${globeDimension}px` }}
-    >
-      
-      {/* Soft Cyan Atmospheric Halo behind Globe — tight and contained */}
-      <div
-        className={`absolute rounded-full bg-[#00F2FE]/10 blur-lg pointer-events-none -z-10 ${shiftClass}`}
-        style={{ width: `${Math.round(globeDimension * 1.03)}px`, height: `${Math.round(globeDimension * 1.03)}px` }}
-      ></div>
-
-      {/* 3D Globe Canvas Container */}
-      <div 
-        style={{ width: `${globeDimension}px`, height: `${globeDimension}px`, touchAction: 'pan-y' }}
-        className={`rounded-full relative cursor-grab active:cursor-grabbing overflow-visible flex items-center justify-center transition-transform duration-300 ease-out hover:scale-110 ${shiftClass}`}
-      >
-        <Globe
-          ref={globeRef}
-          width={globeDimension}
-          height={globeDimension}
-          globeImageUrl="//unpkg.com/three-globe/example/img/earth-blue-marble.jpg"
-          bumpImageUrl="//unpkg.com/three-globe/example/img/earth-topology.png"
-          backgroundColor="rgba(0,0,0,0)"
-          atmosphereColor="#00F2FE"
-          atmosphereAltitude={0.25}
-          
-          // Arcs Configuration
-          arcsData={arcsData}
-          arcColor={(d) => d.color}
-          arcDashLength={0.45}
-          arcDashGap={0.2}
-          arcDashAnimateTime={1600}
-          arcStroke={4.2}
-          arcAltitudeScale={0.28}
-
-          // HTML Overlay Markers (City Badges + 3D Toy Airplane)
-          htmlElementsData={combinedHtmlData}
-          htmlAltitude={(d) => d.alt || 0.01}
-          htmlElement={(d) => {
-            const el = document.createElement('div');
-            el.className = 'pointer-events-none select-none transform -translate-x-1/2 -translate-y-1/2 z-40';
-            
-            if (d.isPlane) {
-              el.innerHTML = `
-                <div class="relative flex items-center justify-center pointer-events-none select-none">
-                  <!-- Jet Thrust Particle Halo -->
-                  <div class="absolute -z-10 w-16 h-16 rounded-full bg-[#00F2FE]/30 blur-md animate-pulse"></div>
-                  <div class="absolute -z-10 w-8 h-8 rounded-full bg-[#00F2FE] blur-sm animate-ping"></div>
-
-                  <!-- 3D Toy Jet Airplane Vessel styled to match FlyFinder theme -->
-                  <div class="relative transform transition-transform duration-75 drop-shadow-[0_15px_25px_rgba(0,0,0,0.7)]" style="transform: rotate(${d.angle + 45}deg) scale(1.65);">
-                    <svg width="56" height="56" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+const PLANE_SVG = `<svg width="56" height="56" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
                       <defs>
                         <!-- Metallic Burgundy Fuselage (#3C1318) -->
                         <linearGradient id="fuselageGrad" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -312,27 +90,159 @@ export default function Globe3D({
 
                       <!-- Tail Fin -->
                       <path d="M32 42 L32 56 L34.5 55 Z" fill="#FAF7F2" opacity="0.95" />
-                    </svg>
-                  </div>
-                </div>
-              `;
-              return el;
-            }
+                    </svg>`;
 
-            el.innerHTML = `
-              <div class="bg-[#111111]/85 backdrop-blur-md px-5 py-2.5 rounded-lg border border-white/20 shadow-2xl flex items-center space-x-3 whitespace-nowrap">
-                <span class="w-3 h-3 rounded-full bg-[#00F2FE] shadow-[0_0_12px_#00F2FE]"></span>
-                <span class="text-base font-extrabold text-white tracking-tight font-sans">${d.text}</span>
-              </div>
-            `;
-            return el;
-          }}
+function makePlaneElement() {
+  const el = document.createElement('div');
+  el.className = 'pointer-events-none select-none';
+  el.style.opacity = '0';
+  el.innerHTML = `
+    <div class="relative flex items-center justify-center">
+      <div class="absolute -z-10 w-16 h-16 rounded-full bg-[#00F2FE]/30 blur-md"></div>
+      <div data-rotor style="transform: rotate(0deg) scale(1.1); will-change: transform;" class="drop-shadow-[0_15px_25px_rgba(0,0,0,0.7)]">${PLANE_SVG}</div>
+    </div>`;
+  return el;
+}
+
+function makeBadgeElement(text) {
+  const el = document.createElement('div');
+  el.className = 'pointer-events-none select-none';
+  el.innerHTML = `
+    <div class="bg-[#111111]/85 backdrop-blur-md px-5 py-2.5 rounded-lg border border-white/20 shadow-2xl flex items-center space-x-3 whitespace-nowrap">
+      <span class="w-3 h-3 rounded-full bg-[#00F2FE] shadow-[0_0_12px_#00F2FE]"></span>
+      <span class="text-base font-extrabold text-white tracking-tight font-sans"></span>
+    </div>`;
+  el.querySelector('span:last-child').textContent = text;
+  return el;
+}
+
+export default function Globe3D({ source, destination, hideMarkers = false, sizeScale = 1.0 }) {
+  const globeRef = useRef();
+  const reducedMotion = usePrefersReducedMotion();
+
+  const [viewportWidth, setViewportWidth] = useState(
+    typeof window !== 'undefined' ? window.innerWidth : 1280
+  );
+  useEffect(() => {
+    let frame;
+    const onResize = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => setViewportWidth(window.innerWidth));
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  // Size the globe to its column so it never covers the text beside it.
+  const desiredDimension = Math.round(1150 * sizeScale);
+  const viewportCap = viewportWidth < 1024 ? viewportWidth * 0.95 : viewportWidth * 0.48;
+  const globeDimension = Math.round(Math.min(desiredDimension, viewportCap));
+
+  // One plane element and one datum object for the lifetime of the component.
+  // three-globe keys HTML elements by datum identity, so re-using the same
+  // object means the DOM node is moved, never destroyed and rebuilt.
+  const planeEl = useMemo(() => (typeof document !== 'undefined' ? makePlaneElement() : null), []);
+  const planeDatum = useRef({ isPlane: true, lat: source.lat, lng: source.lng, alt: 0.03 });
+  const [frameTick, setFrameTick] = useState(0);
+
+  useEffect(() => {
+    if (!planeEl) return undefined;
+    const rotor = planeEl.querySelector('[data-rotor]');
+    const place = (progress, opacity) => {
+      const pt = getArcPoint(source.lat, source.lng, destination.lat, destination.lng, progress);
+      Object.assign(planeDatum.current, { lat: pt.lat, lng: pt.lng, alt: pt.alt });
+      rotor.style.transform = `rotate(${pt.angle + 45}deg) scale(1.1)`;
+      planeEl.style.opacity = String(opacity);
+      setFrameTick((n) => n + 1);
+    };
+
+    if (reducedMotion) {
+      place(0.5, 1); // parked mid-route, no movement
+      return undefined;
+    }
+    let animId;
+    let start = null;
+    const animate = (ts) => {
+      if (start === null) start = ts;
+      const { progress, opacity } = planeFrame(ts - start);
+      place(progress, opacity);
+      animId = requestAnimationFrame(animate);
+    };
+    animId = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(animId);
+  }, [source, destination, reducedMotion, planeEl]);
+
+  const midpoint = useMemo(() => {
+    const p = getArcPoint(source.lat, source.lng, destination.lat, destination.lng, 0.5);
+    return { lat: p.lat, lng: p.lng };
+  }, [source, destination]);
+
+  useEffect(() => {
+    const globe = globeRef.current;
+    if (!globe) return;
+    globe.pointOfView({ lat: midpoint.lat, lng: midpoint.lng, altitude: 1.5 }, reducedMotion ? 0 : 1200);
+    // On touch screens, dragging the globe would hijack page scrolling.
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches;
+    const controls = globe.controls?.();
+    if (controls) {
+      controls.enableRotate = !coarse;
+      controls.enablePan = !coarse;
+      controls.enableZoom = false;
+    }
+  }, [midpoint, reducedMotion]);
+
+  const arcsData = useMemo(() => [{
+    startLat: source.lat, startLng: source.lng, endLat: destination.lat, endLng: destination.lng, color: '#00F2FE',
+  }], [source, destination]);
+
+  const badges = useMemo(() => (hideMarkers ? [] : [
+    { lat: source.lat, lng: source.lng, alt: 0.01, text: source.badge },
+    { lat: destination.lat, lng: destination.lng, alt: 0.01, text: destination.badge },
+  ]), [source, destination, hideMarkers]);
+
+  // A fresh array each frame tells three-globe to re-read positions; the
+  // objects inside keep their identity, so nothing is re-created.
+  const htmlData = useMemo(() => [...badges, planeDatum.current], [badges, frameTick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Must be stable: a new function here makes three-globe rebuild every element.
+  const htmlElement = useCallback((d) => (d.isPlane ? planeEl : makeBadgeElement(d.text)), [planeEl]);
+
+  return (
+    <div className="relative w-full flex items-center justify-center lg:justify-end pointer-events-auto my-auto" style={{ height: `${globeDimension}px` }} aria-hidden="true">
+      <div className="absolute rounded-full bg-[#00F2FE]/18 blur-3xl pointer-events-none -z-10" style={{ width: `${globeDimension * 1.1}px`, height: `${globeDimension * 1.1}px` }}></div>
+      <div
+        style={{ width: `${globeDimension}px`, height: `${globeDimension}px`, touchAction: 'pan-y' }}
+        className="rounded-full relative cursor-grab active:cursor-grabbing flex items-center justify-center"
+      >
+        <Globe
+          ref={globeRef}
+          width={globeDimension}
+          height={globeDimension}
+          globeImageUrl="/textures/earth-blue-marble.jpg"
+          bumpImageUrl="/textures/earth-topology.png"
+          backgroundColor="rgba(0,0,0,0)"
+          atmosphereColor="#00F2FE"
+          atmosphereAltitude={0.25}
+          arcsData={arcsData}
+          arcColor="color"
+          // dash + gap = 1 arc length: the moving dash pattern tiles exactly.
+          arcDashLength={0.4}
+          arcDashGap={0.6}
+          arcDashInitialGap={0}
+          arcDashAnimateTime={reducedMotion ? 0 : 2400}
+          arcStroke={1.1}
+          arcAltitudeScale={0.28}
+          arcsTransitionDuration={0}
+          htmlElementsData={htmlData}
+          htmlAltitude="alt"
+          htmlElement={htmlElement}
+          htmlTransitionDuration={0}
         />
-
-        {/* Subtle Ambient Blend at bottom */}
         <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#FAF7F2] to-transparent pointer-events-none z-20"></div>
       </div>
-
     </div>
   );
 }
