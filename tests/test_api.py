@@ -78,3 +78,12 @@ def test_cors_allows_only_configured_origins():
     bad = client.options("/api/estimate", headers={
         "Origin": "https://evil.example", "Access-Control-Request-Method": "POST"})
     assert "access-control-allow-origin" not in bad.headers
+
+
+def test_cors_allows_linked_netlify_sites_only():
+    ok = client.options("/api/predict", headers={"Origin": "https://flyfinder.netlify.app",
+                                                 "Access-Control-Request-Method": "POST"})
+    assert ok.headers.get("access-control-allow-origin") == "https://flyfinder.netlify.app"
+    bad = client.options("/api/predict", headers={"Origin": "https://evil.netlify.app",
+                                                  "Access-Control-Request-Method": "POST"})
+    assert "access-control-allow-origin" not in bad.headers

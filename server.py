@@ -27,7 +27,14 @@ DEFAULT_ORIGINS = "http://localhost:5174,http://127.0.0.1:5174"
 ALLOWED_ORIGINS = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", DEFAULT_ORIGINS).split(",") if o.strip()]
 
 app = FastAPI(title="FlyFinder API", version="2.0.0")
+# The Netlify sites linked to this repo, so the live frontend keeps working
+# without extra setup. Override with ALLOWED_ORIGIN_REGEX if the site changes.
+DEFAULT_ORIGIN_REGEX = (r"https://(flyfinder|flightfare-prediction|charming-narwhal[a-z0-9-]*"
+                        r"|flourishing-cobbler[a-z0-9-]*|rococo-macaron[a-z0-9-]*)\.netlify\.app")
+ALLOWED_ORIGIN_REGEX = os.environ.get("ALLOWED_ORIGIN_REGEX", DEFAULT_ORIGIN_REGEX)
+
 app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS,
+                   allow_origin_regex=ALLOWED_ORIGIN_REGEX or None,
                    allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
 
 
