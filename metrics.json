@@ -7,7 +7,7 @@
     "seed": 42
   },
   "models": {
-    "Global mean (baseline)": {
+    "Global average (baseline)": {
       "cv_log_rmse": 0.5123,
       "test": {
         "rmse": 4697.6,
